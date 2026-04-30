@@ -1,0 +1,74 @@
+ID,Category,Keyword,Frequency,cta_keyword_strength,Matched_Pattern,Obfuscation_Score,Obfuscation_Indicators,Description
+TAX-0002,CLICK_COMMANDS,click on,3,HIGH,\bclick\s+on\b,0,NONE,Direct click instructions
+TAX-0007,CLICK_COMMANDS,Click-Here,1,HIGH,GENERAL_PATTERN,2,EMBEDDED_SEPARATORS,Direct click instructions
+TAX-0008,CLICK_COMMANDS,click the follwoing link,1,HIGH,GENERAL_PATTERN,0,NONE,Direct click instructions
+TAX-0010,CLICK_COMMANDS,Click Here,8,HIGH,\bclick\s+here\b,0,NONE,Direct click instructions
+TAX-0011,CLICK_COMMANDS,click the link below,1,HIGH,\bclick\s+(the\s+)?(following\s+)?link\b,0,NONE,Direct click instructions
+TAX-0013,CLICK_COMMANDS,"click on continue, to the verification process ... Continue To Online Bank",1,HIGH,\bclick\s+on\b,0,NONE,Direct click instructions
+TAX-0015,CLICK_COMMANDS,click hyperlink below,1,HIGH,GENERAL_PATTERN,0,NONE,Direct click instructions
+TAX-0017,CLICK_COMMANDS,click to,2,HIGH,\bclick\s+to\b,0,NONE,Direct click instructions
+TAX-0019,CLICK_COMMANDS,Click on the link below,4,HIGH,\bclick\s+on\b,0,NONE,Direct click instructions
+TAX-0022,CLICK_COMMANDS,click on the following link,1,HIGH,\bclick\s+on\b,0,NONE,Direct click instructions
+TAX-0023,VERIFICATION_REQUESTS,confirm your payment,1,CRITICAL,\bconfirm\s+(your\s+)?(account|identity|payment)\b,0,NONE,Account/identity verification demands
+TAX-0024,VERIFICATION_REQUESTS,click here to verify your account,2,CRITICAL,\bverif(y|ication)\s+(your\s+)?(account|information|identity)\b,0,NONE,Account/identity verification demands
+TAX-0025,VERIFICATION_REQUESTS,click here to verify your information,3,CRITICAL,\bverif(y|ication)\s+(your\s+)?(account|information|identity)\b,0,NONE,Account/identity verification demands
+TAX-0026,VERIFICATION_REQUESTS,confirm your identity by using the link below,1,CRITICAL,\bconfirm\s+(your\s+)?(account|identity|payment)\b,0,NONE,Account/identity verification demands
+TAX-0027,VERIFICATION_REQUESTS,Please follow this link to confirm your account access information,1,CRITICAL,\bconfirm\s+(your\s+)?(account|identity|payment)\b,0,NONE,Account/identity verification demands
+TAX-0028,VERIFICATION_REQUESTS,"verify receivers authenticity, VIEW YOUR PARCEL ONLINE",1,CRITICAL,GENERAL_PATTERN,4,SUSPICIOUS_SPACING|ALL_CAPS,Account/identity verification demands
+TAX-0029,VERIFICATION_REQUESTS,Confirm Identity,1,CRITICAL,\bconfirm\s+(your\s+)?(account|identity|payment)\b,0,NONE,Account/identity verification demands
+TAX-0030,VERIFICATION_REQUESTS,Verify your identity at this form,1,CRITICAL,\bverif(y|ication)\s+(your\s+)?(account|information|identity)\b,0,NONE,Account/identity verification demands
+TAX-0031,NAVIGATION_COMMANDS,follow this reference,1,HIGH,\bfollow\s+(this\s+)?(link|reference)\b,0,NONE,URL navigation instructions
+TAX-0032,NAVIGATION_COMMANDS,visit the following link,1,HIGH,GENERAL_PATTERN,0,NONE,URL navigation instructions
+TAX-0034,NAVIGATION_COMMANDS,visit the address,1,HIGH,\bvisit\s+(the\s+)?(link|address|url|site|page)\b,0,NONE,URL navigation instructions
+TAX-0035,NAVIGATION_COMMANDS,visit our website,1,HIGH,\bvisit\s+our\s+(website|site|page)\b,0,NONE,URL navigation instructions
+TAX-0037,NAVIGATION_COMMANDS,select the hyperlink and visit the address listed,2,HIGH,\bvisit\s+(the\s+)?(link|address|url|site|page)\b,0,NONE,URL navigation instructions
+TAX-0038,NAVIGATION_COMMANDS,follow the link below,1,HIGH,GENERAL_PATTERN,0,NONE,URL navigation instructions
+TAX-0039,NAVIGATION_COMMANDS,"visit the link below, log into your account",1,HIGH,\bvisit\s+(the\s+)?(link|address|url|site|page)\b,0,NONE,URL navigation instructions
+TAX-0040,NAVIGATION_COMMANDS,visit link,1,HIGH,\bvisit\s+(the\s+)?(link|address|url|site|page)\b,0,NONE,URL navigation instructions
+TAX-0041,NAVIGATION_COMMANDS,visit Online Banking,1,HIGH,GENERAL_PATTERN,0,NONE,URL navigation instructions
+TAX-0042,NAVIGATION_COMMANDS,visit,3,HIGH,GENERAL_PATTERN,0,NONE,URL navigation instructions
+TAX-0043,ACCOUNT_ACTIONS,click here to update you account,1,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0044,ACCOUNT_ACTIONS,Upgrade Now,2,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0045,ACCOUNT_ACTIONS,Change Password,1,CRITICAL,\bchange\s+(your\s+)?password\b,0,NONE,Account management operations
+TAX-0046,ACCOUNT_ACTIONS,Security Update,1,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0047,ACCOUNT_ACTIONS,Restore My Online Banking,2,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0048,ACCOUNT_ACTIONS,Activate Now,1,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0049,ACCOUNT_ACTIONS,update your account info at the following link,1,CRITICAL,\bupdate\s+(your\s+)?account\b,0,NONE,Account management operations
+TAX-0050,ACCOUNT_ACTIONS,click here to restore your account,1,CRITICAL,\brestore\s+(your\s+)?(account|access|banking)\b,0,NONE,Account management operations
+TAX-0051,ACCOUNT_ACTIONS,click here to activate your account,1,CRITICAL,\bactivate\s+(your\s+)?account\b,0,NONE,Account management operations
+TAX-0052,ACCOUNT_ACTIONS,UPDATE ACCOUNT NOW,1,CRITICAL,\bupdate\s+(your\s+)?account\b,4,SUSPICIOUS_SPACING|ALL_CAPS,Account management operations
+TAX-0055,ACCOUNT_ACTIONS,Unlock,1,CRITICAL,GENERAL_PATTERN,0,NONE,Account management operations
+TAX-0056,LOGIN_PROMPTS,process your login,2,CRITICAL,\bprocess\s+(your\s+)?login\b,0,NONE,Authentication/login requests
+TAX-0057,LOGIN_PROMPTS,Login to,1,CRITICAL,\b(log\s*in|login)\s+to\b,0,NONE,Authentication/login requests
+TAX-0058,LOGIN_PROMPTS,go directly to {URL} log in to,1,CRITICAL,\b(log\s*in|login)\s+to\b,0,NONE,Authentication/login requests
+TAX-0059,LOGIN_PROMPTS,Sign On,1,CRITICAL,\bsign\s*on\b,0,NONE,Authentication/login requests
+TAX-0060,URGENCY_TRIGGERS,Respond To This Notification,1,HIGH,GENERAL_PATTERN,0,NONE,Time-pressure language
+TAX-0062,URGENCY_TRIGGERS,Respond Now,2,HIGH,\b(respond|act|update|verify)\s+now\b,0,NONE,Time-pressure language
+TAX-0064,URGENCY_TRIGGERS,Become an Power Seller,1,HIGH,GENERAL_PATTERN,2,MIXED_CASE,Time-pressure language
+TAX-0067,URGENCY_TRIGGERS,Register Your Mobile Now,1,HIGH,GENERAL_PATTERN,0,NONE,Time-pressure language
+TAX-0069,CONTENT_ACCESS,Preview / Download,1,MEDIUM,GENERAL_PATTERN,0,NONE,Document/file access requests
+TAX-0070,CONTENT_ACCESS,Get Download PDF,1,MEDIUM,\bget\s+.+\s+(pdf|download)\b,0,NONE,Document/file access requests
+TAX-0071,CONTENT_ACCESS,Open Shared Folder,1,MEDIUM,GENERAL_PATTERN,0,NONE,Document/file access requests
+TAX-0074,CONTENT_ACCESS,View shared Document,1,MEDIUM,GENERAL_PATTERN,0,NONE,Document/file access requests
+TAX-0075,CONTENT_ACCESS,download the attached file,1,MEDIUM,GENERAL_PATTERN,0,NONE,Document/file access requests
+TAX-0076,SECURITY_THEATER,visit our security center,1,CRITICAL,\bsecurity\s+(update|center|alert|notice)\b,0,NONE,False security language
+TAX-0077,SECURITY_THEATER,Security Update,1,CRITICAL,\bsecurity\s+(update|center|alert|notice)\b,0,NONE,False security language
+TAX-0078,ACCOUNT_ACTIONS,cancel,1,CRITICAL,\bcancel\b,0,NONE,Cancel account/service/request
+TAX-0079,ACCOUNT_ACTIONS,cancel request,1,CRITICAL,\bcancel\s+request\b,0,NONE,Cancel explicit request
+TAX-0080,ACCOUNT_ACTIONS,cancel de-activation,1,CRITICAL,\bcancel\s+de-?activation\b,0,NONE,Reverse account deactivation
+TAX-0081,ACCOUNT_ACTIONS,cancel deactivation,1,CRITICAL,\bcancel\s+deactivation\b,0,NONE,Alternative spelling
+TAX-0082,CONTENT_ACCESS,view details,1,MEDIUM,\bview\s+details\b,0,NONE,View detailed information
+TAX-0083,CONTENT_ACCESS,view dispute,1,HIGH,\bview\s+dispute\b,0,NONE,View dispute or complaint
+TAX-0084,CONTENT_ACCESS,view thread,1,HIGH,\bview\s+thread\b,0,NONE,View message thread
+TAX-0085,CONTENT_ACCESS,view transaction,1,HIGH,\bview\s+transaction\b,0,NONE,View transaction details
+TAX-0086,URGENCY_TRIGGERS,take action,1,CRITICAL,\btake\s+action\b,0,NONE,Generic action requirement
+TAX-0087,URGENCY_TRIGGERS,take immediate action,1,CRITICAL,\btake\s+immediate\s+action\b,0,NONE,Urgent action needed
+TAX-0088,URGENCY_TRIGGERS,action required,1,CRITICAL,\baction\s+required\b,0,NONE,Action is required
+TAX-0089,URGENCY_TRIGGERS,action needed,1,CRITICAL,\baction\s+needed\b,0,NONE,Action is needed
+TAX-0090,URGENCY_TRIGGERS,immediate action,1,CRITICAL,\bimmediate\s+action\b,0,NONE,Immediate action
+TAX-0091,URGENCY_TRIGGERS,immediate action required,1,CRITICAL,\bimmediate\s+action\s+required\b,0,NONE,Combined urgency phrase
+TAX-0092,ACTION,proceed,1,HIGH,\bproceed\b,0,NONE,Proceed with action
+TAX-0093,VERIFICATION,authentication,1,HIGH,\bauthentication\b,0,NONE,Authentication request
+TAX-0094,SHIPPING,delivery,1,MEDIUM,\bdelivery\b,0,NONE,Package delivery
+TAX-0095,ACTION,take,1,MEDIUM,\btake\b,0,NONE,Take action/spot
+TAX-0096,ACTION,take your,1,MEDIUM,\btake\s+your\b,0,NONE,Take your spot/place
