@@ -102,6 +102,7 @@ def load_l2_samples(results_path: str, corpus_root: str) -> list:
 
     l2_samples = []
     missing = []
+    missing_context = []
 
     for r in all_results:
         if r.get("decision") != "SEND_TO_L2":
@@ -127,37 +128,29 @@ def load_l2_samples(results_path: str, corpus_root: str) -> list:
                 continue
             email_path = found
 
+        l2_context = r.get("l2_context", {})
+
+        if not l2_context:
+            missing_context.append(email_path)
+            continue
+
         l2_samples.append({
             "path": email_path,
             "label": r.get("label", ""),
             "source": r.get("source", ""),
             "decision": r.get("decision", ""),
             "l1_score": r.get("score", 0),
-            "l2_context": {
-                # resultsV12.json doesn't include a separate l2_context key —
-                # the L1 result fields ARE the context. Reconstruct from them.
-                "score": r.get("score", 0),
-                "verdict_reason": r.get("verdict_reason", ""),
-                "bucket_scores": r.get("bucket_scores", {}),
-                # auth_status is not stored in batch results — L2 feature
-                # extractor will re-parse auth from the raw .eml file directly.
-                "auth_status": {},
-                "from_domain": "",          # re-parsed from .eml
-                "display_name": "",         # re-parsed from .eml
-                "subject_decoded": "",      # re-parsed from .eml
-                "brand_match": {},          # re-parsed from .eml
-                "cta_domains": [],          # re-parsed from .eml
-                "has_sensitive_service": False,
-                "esp_name": None,
-                "is_pre_modern_auth": "pre_modern" in r.get("verdict_reason", "")
-                    or any("pre" in str(w).lower()
-                           for w in r.get("parse_warnings", [])),
-            },
+            "l2_context": l2_context,
         })
+
 
     if missing:
         print(f"  Warning: {len(missing)} email paths not found on disk")
         print(f"    First missing: {missing[0]}")
+    if missing_context:
+        print(f"  Warning: {len(missing_context)} SEND_TO_L2 rows missing l2_context")
+        print("  Re-run L1 batch with updated test_batch.py before training L2.")
+
 
     print(f"  L2-routed samples found: {len(l2_samples)}")
     ph = sum(1 for s in l2_samples if s["label"] == "phishing")
@@ -304,6 +297,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Prepare L2 training data from L1 batch results"
     )
+
     parser.add_argument(
         "--results", required=True,
         help="Path to full_resultsVN.json from L1 batch test"

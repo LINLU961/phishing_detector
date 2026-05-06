@@ -29,8 +29,8 @@ import sys
 def setup_paths() -> None:
     """
     Add shared directories to sys.path so that all L1 modules can import
-    brand_database, email_service_database, homograph_detector, safe_domains,
-    and actionable_keyword_classifier without knowing the project root.
+    brand_database, email_service_database, homograph_detector, and 
+    actionable_keyword_classifier without knowing the project root.
 
     Safe to call multiple times — paths are only added once.
     """

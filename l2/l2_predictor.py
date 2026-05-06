@@ -36,9 +36,11 @@ for _p in [
 
 @dataclass
 class L2Result:
-    decision: str           # 'BLOCK' | 'DELIVER'
+    decision: str           # 'BLOCK' | 'DELIVER' | 'SEND_TO_L3'
     probability: float      # P(phishing) from LightGBM
     threshold: float
+    deliver_threshold: float = 0.20
+    block_threshold: float = 0.85
     top_features: Dict[str, float] = field(default_factory=dict)
     extraction_error: Optional[str] = None
 
@@ -62,6 +64,9 @@ class L2Predictor:
         self._model     = bundle["model"]
         self._features  = bundle["features"]
         self._threshold = bundle["threshold"]
+        self._deliver_threshold = bundle.get("deliver_threshold", 0.20)
+        self._block_threshold = bundle.get("block_threshold", bundle.get("threshold", 0.4))
+
 
         from l2_feature_extractor import L2FeatureExtractor
         self._extractor = L2FeatureExtractor()
@@ -101,16 +106,25 @@ class L2Predictor:
         import numpy as np
         x = np.array([[features.get(f, 0) for f in self._features]])
 
-        prob     = float(self._model.predict_proba(x)[0, 1])
-        decision = "BLOCK" if prob >= self._threshold else "DELIVER"
+        prob = float(self._model.predict_proba(x)[0, 1])
+
+        if prob >= self._block_threshold:
+            decision = "BLOCK"
+        elif prob < self._deliver_threshold:
+            decision = "DELIVER"
+        else:
+            decision = "SEND_TO_L3"
+
 
         return L2Result(
-            decision=decision,
-            probability=prob,
+            decision="SEND_TO_L3",
+            probability=0.0,
             threshold=self._threshold,
-            top_features=self._top_contributing_features(features),
-            extraction_error=features.get("_extraction_error"),
+            deliver_threshold=self._deliver_threshold,
+            block_threshold=self._block_threshold,
+            extraction_error=str(e),
         )
+
 
     def _top_contributing_features(
         self, features: dict, top_n: int = 10

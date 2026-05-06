@@ -163,7 +163,12 @@ class L1Context:
             sensitive_keywords=d.get("sensitive_keywords", []),
             esp_name=d.get("esp_name"),
             claimed_entities=d.get("claimed_entities", []),
-            has_ip_cta=d.get("verdict_reason", "").startswith("public_ip_cta"),
+            has_ip_cta=bool(
+                d.get("has_ip_cta")
+                or d.get("has_public_ip_cta")
+                or d.get("verdict_reason", "").startswith("public_ip_cta")
+            ),
+
         )
 
 

@@ -52,16 +52,14 @@ def classify_auth(auth: AuthStatus) -> str:
     # SPF and/or DKIM passed
     if spf_pass or dkim_pass:
         if dmarc_fail:
-            # Passed SPF/DKIM but DMARC alignment fails → cousin-domain attack
             return "cousin_domain"
         if dmarc_pass:
             if spf_pass and dkim_pass:
                 return "full_pass"
             return "partial_pass"
-        # DMARC absent — SPF/DKIM passed but unverified alignment
-        if spf_pass and dkim_pass:
-            return "partial_pass"   # treat as partial without DMARC
-        return "partial_pass"
+
+        return "unverified_pass"
+
 
     # Neither SPF nor DKIM passed
     if dmarc_pass:
@@ -101,6 +99,7 @@ def passes_tier_a_deliver(
         return result, reason
 
     # --- Modern email: check auth ---
+    # SPF/DKIM pass + DMARC none is neutral, it is unverified_pass
     classification = classify_auth(ctx.auth)
 
     if classification == "full_pass":

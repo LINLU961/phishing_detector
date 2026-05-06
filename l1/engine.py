@@ -35,9 +35,11 @@ from config import (
     BLOCK_THRESHOLD,
     DELIVER_THRESHOLD,
     L2_CONTEXT_FIELDS,
+    STRICT_TIER_B_DELIVER_ZERO_ONLY,
     TIER_A_BLOCK_SCORE,
     TIER_A_DELIVER_SCORE,
 )
+
 from context import EmailContext
 from cta_classifier import CTAAnalysis, CTAClassifier
 from verdict.deliver_rules import check_all_deliver_rules
@@ -136,43 +138,10 @@ class L1Engine:
         Execute the full L1 pipeline on a parsed EmailContext.
         """
 
-        # ==============================================================
-        # Stage 1: CTA classification (runs before any rule evaluation)
-        # ==============================================================
+        # CTA analysis first
         cta_analysis = self._cta_classifier.analyze(ctx)
 
-        # ==============================================================
-        # Stage 2: Tier A — Deliver checks (highest priority)
-        # ==============================================================
-        should_deliver, deliver_reason = check_all_deliver_rules(ctx)
-        if should_deliver:
-            return self._make_result(
-                score=TIER_A_DELIVER_SCORE,
-                decision="DELIVER",
-                reason=deliver_reason,
-                all_reasons=[deliver_reason],
-                ctx=ctx,
-            )
-
-        # ==============================================================
-        # Stage 2b: Public IP CTA without brand keyword → force SEND_TO_L2
-        # ==============================================================
-        # Any email with a public (non-private) IP CTA but no brand keyword
-        # is ambiguous. B9 hard-blocks when brand+IP are combined (clear intent).
-        # Without brand intent, L1 cannot decide — escalate to L2.
-        # This handles both pre-modern and modern emails with public IP CTAs.
-        if ctx.has_public_ip_cta:
-            return self._make_result(
-                score=50,  # mid-range score signals genuine ambiguity to L2
-                decision="SEND_TO_L2",
-                reason="public_ip_cta_no_brand:ambiguous",
-                all_reasons=["public_ip_cta"],
-                ctx=ctx,
-            )
-
-        # ==============================================================
-        # Stage 3: Tier A — Block checks
-        # ==============================================================
+        # Tier A block rules first: hard phishing vetoes
         should_block, block_reason, all_block_reasons = check_all_block_rules(ctx)
         if should_block:
             return self._make_result(
@@ -181,7 +150,32 @@ class L1Engine:
                 reason=block_reason,
                 all_reasons=all_block_reasons,
                 ctx=ctx,
+                cta_analysis=cta_analysis,
             )
+
+        # Tier A deliver rules after block vetoes
+        should_deliver, deliver_reason = check_all_deliver_rules(ctx)
+        if should_deliver:
+            return self._make_result(
+                score=TIER_A_DELIVER_SCORE,
+                decision="DELIVER",
+                reason=deliver_reason,
+                all_reasons=[deliver_reason],
+                ctx=ctx,
+                cta_analysis=cta_analysis,
+            )
+
+        # Public IP without brand intent remains ambiguous
+        if ctx.has_public_ip_cta:
+            return self._make_result(
+                score=50,
+                decision="SEND_TO_L2",
+                reason="public_ip_cta_no_brand:ambiguous",
+                all_reasons=["public_ip_cta"],
+                ctx=ctx,
+                cta_analysis=cta_analysis,
+            )
+
 
         # ==============================================================
         # Stage 4: Tier B — Scored buckets
@@ -218,58 +212,56 @@ class L1Engine:
         # ==============================================================
         # Stage 5: Aggregate and decide
         # ==============================================================
-        total_score = sum(bucket_scores.values())
-        # Clamp to [0, BLOCK_THRESHOLD - 1] since Tier A block = 100
-        total_score = min(total_score, BLOCK_THRESHOLD - 1)
+        raw_tier_b_score = sum(bucket_scores.values())
 
-        if total_score > BLOCK_THRESHOLD:
+        # Only reserve 100 for Tier A hard blocks.
+        # Tier B blocks can still exist, but display as <= 99.
+        reported_score = min(raw_tier_b_score, TIER_A_BLOCK_SCORE - 1)
+
+        has_received = bool(ctx.received_headers)
+        has_from_domain = bool(ctx.from_domain)
+
+        if raw_tier_b_score > BLOCK_THRESHOLD:
             decision = "BLOCK"
-        elif total_score >= DELIVER_THRESHOLD:
+
+        elif raw_tier_b_score >= DELIVER_THRESHOLD:
             decision = "SEND_TO_L2"
-        else:
-            # Score is below DELIVER_THRESHOLD — but this does NOT mean safe.
-            # Only DELIVER if the score is genuinely 0 AND the email has at
-            # least one positive safety indicator. Otherwise escalate to L2.
-            #
-            # Positive safety indicators (not just absence of suspicion):
-            #   - Has valid Received headers (went through real MTA infrastructure)
-            #   - Has at least one auth result present (even if softfail)
-            #   - Has a parseable From domain
-            #
-            # Zero-signal emails with none of the above are ambiguous and
-            # should go to L2, not be silently delivered.
-            if total_score == 0:
-                # Use received_headers (raw) not received_domains (parsed).
-                # received_domains can be empty even when Received headers exist
-                # if domain extraction fails (localhost, bracketed IPs, etc.).
-                # received_headers correctly answers: did any MTA handle this?
-                has_received = bool(ctx.received_headers)
-                has_from_domain = bool(ctx.from_domain)
-                # Genuine deliver: infrastructure present, email looks like
-                # it came from a real sender
-                if has_received and has_from_domain:
-                    decision = "DELIVER"
-                else:
-                    # No infrastructure signals at all — ambiguous, send to L2
-                    decision = "SEND_TO_L2"
+
+        elif raw_tier_b_score == 0:
+            # Zero score means no Tier-B suspicion fired.
+            # Still require basic positive infrastructure evidence before delivery.
+            if has_received and has_from_domain:
+                decision = "DELIVER"
             else:
-                # Score > 0 but < DELIVER_THRESHOLD — some weak signal present
-                # Safe to deliver only for very low scores with good infrastructure
-                has_received = bool(ctx.received_headers)
-                if has_received:
-                    decision = "DELIVER"
-                else:
-                    decision = "SEND_TO_L2"
+                decision = "SEND_TO_L2"
+
+        elif STRICT_TIER_B_DELIVER_ZERO_ONLY:
+            # Scores 1-9 are weak signals, but not clean enough for L1 delivery.
+            # Let L2 decide instead of silently delivering.
+            decision = "SEND_TO_L2"
+
+        else:
+            # Legacy behavior: low nonzero score can still deliver if the email
+            # has basic MTA evidence.
+            if has_received and has_from_domain:
+                decision = "DELIVER"
+            else:
+                decision = "SEND_TO_L2"
 
         # Build primary reason from top-scoring bucket
         top_bucket = max(bucket_scores, key=bucket_scores.get) if bucket_scores else ""
-        reason = f"tier_b:{top_bucket}:{total_score}"
+
+        if decision == "BLOCK":
+            reason = f"tier_b_block:{top_bucket}:raw={raw_tier_b_score}:reported={reported_score}"
+        else:
+            reason = f"tier_b:{top_bucket}:{reported_score}"
+
 
         result = self._make_result(
-            score=total_score,
+            score=reported_score,
             decision=decision,
             reason=reason,
-            all_reasons=list(bucket_details.keys()),
+            all_reasons=[name for name, detail in bucket_details.items() if detail],
             ctx=ctx,
             bucket_scores=bucket_scores,
             bucket_details=bucket_details,
@@ -338,6 +330,8 @@ class L1Engine:
             "display_name": ctx.display_name,
             "subject_decoded": ctx.subject_decoded,
             "is_pre_modern_auth": ctx.is_pre_modern_auth,
+            "has_ip_cta": ctx.has_public_ip_cta,
+            "cta_domains": [lk.domain for lk in ctx.cta_links if lk.is_visible],
         }
 
         # Brand signals — use cached results from EmailContext (no re-scan)

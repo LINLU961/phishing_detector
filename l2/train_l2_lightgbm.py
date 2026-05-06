@@ -64,6 +64,26 @@ for _p in [_here, _root]:
 
 from l2_feature_extractor import FEATURE_NAMES
 
+L1_ROBUST_FEATURES = [
+    "l1_score",
+    "l1_bucket_obfuscation",
+    "l1_bucket_infrastructure",
+    "l1_bucket_content",
+    "l1_bucket_claimed_entity",
+    "l1_bucket_boosters",
+    "l1_auth_suspicious",
+    "l1_has_ip_cta",
+    "l1_has_sensitive_service",
+    "l1_brand_in_dn",
+    "l1_brand_in_subject",
+    "l1_has_cta_domains",
+    "l1_cta_domain_count",
+]
+
+FEATURE_SETS = {
+    "all": FEATURE_NAMES,
+    "l1_robust": L1_ROBUST_FEATURES,
+}
 
 # ---------------------------------------------------------------------------
 # LightGBM hyperparameters
@@ -103,6 +123,129 @@ def _compute_scale_pos_weight(y_train: np.ndarray) -> float:
 # Early stopping patience
 EARLY_STOPPING_ROUNDS = 50
 
+def _fit_fold_model(train_df: pd.DataFrame, features: list) -> lgb.LGBMClassifier:
+    """Train one fold using an internal validation split for early stopping."""
+    from sklearn.model_selection import train_test_split
+
+    X_all = train_df[features].values
+    y_all = train_df["_label"].values
+
+    if len(np.unique(y_all)) < 2:
+        raise ValueError("Training fold has only one class")
+
+    class_counts = np.bincount(y_all, minlength=2)
+
+    if class_counts.min() >= 2 and len(y_all) >= 20:
+        X_train, X_val, y_train, y_val = train_test_split(
+            X_all,
+            y_all,
+            test_size=0.2,
+            stratify=y_all,
+            random_state=42,
+        )
+        spw = _compute_scale_pos_weight(y_train)
+        model = lgb.LGBMClassifier(**{**LGBM_PARAMS, "scale_pos_weight": spw})
+        model.fit(
+            X_train,
+            y_train,
+            eval_set=[(X_val, y_val)],
+            callbacks=[
+                lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False),
+                lgb.log_evaluation(period=-1),
+            ],
+        )
+        return model
+
+    spw = _compute_scale_pos_weight(y_all)
+    model = lgb.LGBMClassifier(**{**LGBM_PARAMS, "scale_pos_weight": spw})
+    model.fit(X_all, y_all)
+    return model
+
+
+def _metrics_from_probs(y_true: np.ndarray, y_prob: np.ndarray, threshold: float) -> dict:
+    """Compute metrics safely, including single-class test folds."""
+    y_pred = (y_prob >= threshold).astype(int)
+
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+
+    auc = None
+    if len(np.unique(y_true)) == 2:
+        auc = float(roc_auc_score(y_true, y_prob))
+
+    return {
+        "auc": auc,
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "fpr": float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0,
+        "tp": int(tp),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tn": int(tn),
+    }
+
+def _triage_metrics_from_probs(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    deliver_threshold: float,
+    block_threshold: float,
+) -> dict:
+    """Evaluate three-zone L2 triage: DELIVER / SEND_TO_L3 / BLOCK."""
+    block = y_prob >= block_threshold
+    deliver = y_prob < deliver_threshold
+    l3 = ~(block | deliver)
+
+    y_phish = y_true == 1
+    y_legit = y_true == 0
+
+    total = int(len(y_true))
+    n_phish = int(y_phish.sum())
+    n_legit = int(y_legit.sum())
+
+    block_tp = int((block & y_phish).sum())
+    block_fp = int((block & y_legit).sum())
+    deliver_fn = int((deliver & y_phish).sum())
+    deliver_tn = int((deliver & y_legit).sum())
+    l3_phish = int((l3 & y_phish).sum())
+    l3_legit = int((l3 & y_legit).sum())
+
+    block_count = int(block.sum())
+    deliver_count = int(deliver.sum())
+    l3_count = int(l3.sum())
+
+    def safe_div(num: int, den: int):
+        return float(num / den) if den else None
+
+    return {
+        "total": total,
+        "n_phishing": n_phish,
+        "n_legitimate": n_legit,
+
+        "block_count": block_count,
+        "send_to_l3_count": l3_count,
+        "deliver_count": deliver_count,
+
+        "block_rate": safe_div(block_count, total),
+        "send_to_l3_rate": safe_div(l3_count, total),
+        "deliver_rate": safe_div(deliver_count, total),
+
+        "block_tp": block_tp,
+        "block_fp": block_fp,
+        "block_precision": safe_div(block_tp, block_count),
+        "block_recall_vs_all_phish": safe_div(block_tp, n_phish),
+        "block_fpr_vs_all_legit": safe_div(block_fp, n_legit),
+
+        "deliver_tn": deliver_tn,
+        "deliver_fn": deliver_fn,
+        "deliver_legit_precision": safe_div(deliver_tn, deliver_count),
+        "deliver_false_negative_rate_vs_all_phish": safe_div(deliver_fn, n_phish),
+        "deliver_phish_fraction": safe_div(deliver_fn, deliver_count),
+
+        "send_to_l3_phish": l3_phish,
+        "send_to_l3_legit": l3_legit,
+        "send_to_l3_phish_share": safe_div(l3_phish, n_phish),
+        "send_to_l3_legit_share": safe_div(l3_legit, n_legit),
+    }
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -231,22 +374,120 @@ def run_stratified_cv(
         "feature_importances": dict(all_importances),
     }
 
+def run_source_pair_cv(
+    df: pd.DataFrame,
+    features: list,
+    threshold: float = 0.4,
+    deliver_threshold: float = 0.20,
+    block_threshold: float = 0.85,
+) -> dict:
+
+    """
+    Primary source-aware CV.
+
+    Each fold holds out one phishing source and one legitimate source.
+    This prevents the model from seeing the held-out corpus during training
+    while keeping both classes in the test fold.
+    """
+    source_stats = df.groupby("_source")["_label"].agg(["sum", "count"])
+    phish_sources = sorted(source_stats[source_stats["sum"] > 0].index)
+    legit_sources = sorted(source_stats[source_stats["sum"] < source_stats["count"]].index)
+
+    print(f"\n  Running source-pair CV: {len(phish_sources)} phishing sources x "
+          f"{len(legit_sources)} legitimate sources")
+
+    fold_results = []
+    all_importances = defaultdict(list)
+    all_y_true = []
+    all_y_prob = []
+
+    for phish_src in phish_sources:
+        for legit_src in legit_sources:
+            held_out = {phish_src, legit_src}
+            test_df = df[df["_source"].isin(held_out)].copy()
+            train_df = df[~df["_source"].isin(held_out)].copy()
+
+            if train_df["_label"].nunique() < 2 or test_df["_label"].nunique() < 2:
+                print(f"  Skipping {phish_src}+{legit_src}: missing class in train/test")
+                continue
+
+            model = _fit_fold_model(train_df, features)
+
+            X_test = test_df[features].values
+            y_test = test_df["_label"].values
+            y_prob = model.predict_proba(X_test)[:, 1]
+
+            metrics = _metrics_from_probs(y_test, y_prob, threshold)
+            triage = _triage_metrics_from_probs(
+                y_test,
+                y_prob,
+                deliver_threshold,
+                block_threshold,
+            )
+            metrics["triage"] = triage
+
+            metrics.update({
+                "held_out": f"{phish_src}+{legit_src}",
+                "held_out_phish_source": phish_src,
+                "held_out_legit_source": legit_src,
+                "n_train": int(len(train_df)),
+                "n_test": int(len(test_df)),
+                "best_iteration": getattr(model, "best_iteration_", None),
+            })
+            fold_results.append(metrics)
+
+            all_y_true.append(y_test)
+            all_y_prob.append(y_prob)
+
+            for feat, imp in zip(features, model.feature_importances_):
+                all_importances[feat].append(int(imp))
+
+            print(
+                f"  [{phish_src:<14} + {legit_src:<14}] "
+                f"AUC={metrics['auc']:.3f}  Prec={metrics['precision']:.3f}  "
+                f"Rec={metrics['recall']:.3f}  F1={metrics['f1']:.3f}  "
+                f"FPR={metrics['fpr']:.4f}"
+            )
+
+    aggregate = {}
+    triage_aggregate = {}
+
+    if all_y_true:
+        y_all = np.concatenate(all_y_true)
+        p_all = np.concatenate(all_y_prob)
+
+        aggregate = _metrics_from_probs(y_all, p_all, threshold)
+        triage_aggregate = _triage_metrics_from_probs(
+            y_all,
+            p_all,
+            deliver_threshold,
+            block_threshold,
+        )
+
+    return {
+        "fold_results": fold_results,
+        "aggregate": aggregate,
+        "triage_aggregate": triage_aggregate,
+        "feature_importances": dict(all_importances),
+    }
+
+
 
 def run_loso_cv(
     df: pd.DataFrame,
     features: list,
     threshold: float = 0.4,
+    deliver_threshold: float = 0.20,
+    block_threshold: float = 0.85,
 ) -> dict:
     """
     Leave-One-Source-Out cross-validation.
 
-    NOTE: Only 2/6 folds (nazario, phishingPot) test phishing recall —
-    the other 4 sources have no phishing so they only test FPR.
-    Use run_stratified_cv() for overall F1/recall measurement.
-    Use LOSO as a supplementary check for cross-corpus generalisation.
+    Unlike the old version, this does NOT skip single-class test sources.
+    Legit-only sources are useful for measuring FPR.
+    Phishing-only sources are useful for measuring recall.
 
-    Returns:
-        dict with metrics per fold and aggregate statistics
+    AUC is only available when the held-out test source contains both classes.
     """
     sources = sorted(df["_source"].unique())
     print(f"\n  Running LOSO-CV over {len(sources)} folds...")
@@ -254,81 +495,85 @@ def run_loso_cv(
 
     fold_results = []
     all_importances = defaultdict(list)
+    all_y_true = []
+    all_y_prob = []
+
 
     for held_out in sources:
         train_df = df[df["_source"] != held_out].copy()
-        test_df  = df[df["_source"] == held_out].copy()
+        test_df = df[df["_source"] == held_out].copy()
 
         if len(test_df) == 0:
             continue
-        if test_df["_label"].nunique() < 2:
-            print(f"  Skipping {held_out}: only one class in test set")
+
+        # Important: training must contain both classes.
+        # Test is allowed to be single-class.
+        if train_df["_label"].nunique() < 2:
+            print(f"  Skipping {held_out}: only one class in train set")
             continue
 
-        X_train = train_df[features].values
-        y_train = train_df["_label"].values
-        X_test  = test_df[features].values
-        y_test  = test_df["_label"].values
+        # This line trains the model.
+        # Training uses an internal validation split, not the held-out source.
+        model = _fit_fold_model(train_df, features)
 
-        # Train — compute scale_pos_weight for this specific fold
-        spw = _compute_scale_pos_weight(y_train)
-        fold_params = {**LGBM_PARAMS, "scale_pos_weight": spw}
-        model = lgb.LGBMClassifier(**fold_params)
-        model.fit(
-            X_train, y_train,
-            eval_set=[(X_test, y_test)],
-            callbacks=[
-                lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False),
-                lgb.log_evaluation(period=-1),
-            ],
-        )
+        X_test = test_df[features].values
+        y_test = test_df["_label"].values
 
-        # Predict
         y_prob = model.predict_proba(X_test)[:, 1]
-        y_pred = (y_prob >= threshold).astype(int)
 
-        # Metrics
-        try:
-            auc = roc_auc_score(y_test, y_prob)
-        except Exception:
-            auc = 0.0
+        metrics = _metrics_from_probs(y_test, y_prob, threshold)
+        triage = _triage_metrics_from_probs(
+            y_test,
+            y_prob,
+            deliver_threshold,
+            block_threshold,
+        )
+        metrics["triage"] = triage
 
-        prec = precision_score(y_test, y_pred, zero_division=0)
-        rec  = recall_score(y_test, y_pred, zero_division=0)
-        f1   = f1_score(y_test, y_pred, zero_division=0)
-        cm   = confusion_matrix(y_test, y_pred)
-        tn, fp, fn, tp = cm.ravel() if cm.size == 4 else (0, 0, 0, 0)
-        fpr = fp / (fp + tn) if (fp + tn) > 0 else 0
+        all_y_true.append(y_test)
+        all_y_prob.append(y_prob)
 
-        fold_results.append({
+        metrics.update({
             "held_out": held_out,
-            "n_train": len(train_df),
-            "n_test": len(test_df),
-            "auc": auc,
-            "precision": prec,
-            "recall": rec,
-            "f1": f1,
-            "fpr": fpr,
-            "tp": int(tp), "fp": int(fp),
-            "fn": int(fn), "tn": int(tn),
-            "best_iteration": model.best_iteration_,
+            "n_train": int(len(train_df)),
+            "n_test": int(len(test_df)),
+            "test_positive_rate": float(y_test.mean()),
+            "best_iteration": getattr(model, "best_iteration_", None),
         })
 
-        # Collect feature importances
+        fold_results.append(metrics)
+
         for feat, imp in zip(features, model.feature_importances_):
-            all_importances[feat].append(imp)
+            all_importances[feat].append(int(imp))
+
+        auc_txt = f"{metrics['auc']:.3f}" if metrics["auc"] is not None else "n/a"
 
         print(
             f"  [{held_out:<20}] "
-            f"AUC={auc:.3f}  Prec={prec:.3f}  Rec={rec:.3f}  "
-            f"F1={f1:.3f}  FPR={fpr:.3f}  "
-            f"(n_test={len(test_df)}, iter={model.best_iteration_})"
+            f"AUC={auc_txt}  "
+            f"Prec={metrics['precision']:.3f}  "
+            f"Rec={metrics['recall']:.3f}  "
+            f"F1={metrics['f1']:.3f}  "
+            f"FPR={metrics['fpr']:.4f}  "
+            f"(n_test={len(test_df)}, pos_rate={metrics['test_positive_rate']:.3f})"
+        )
+
+    triage_aggregate = {}
+    if all_y_true:
+        triage_aggregate = _triage_metrics_from_probs(
+            np.concatenate(all_y_true),
+            np.concatenate(all_y_prob),
+            deliver_threshold,
+            block_threshold,
         )
 
     return {
         "fold_results": fold_results,
+        "triage_aggregate": triage_aggregate,
         "feature_importances": dict(all_importances),
     }
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +650,7 @@ def print_cv_summary(fold_results: list) -> None:
     print(f"\n  {'Metric':<12} {'Mean':>8} {'Std':>8} {'Min':>8} {'Max':>8}")
     print("  " + "-" * 50)
     for m in metrics:
-        vals = [f[m] for f in fold_results if m in f]
+        vals = [f[m] for f in fold_results if m in f and f[m] is not None]
         if not vals:
             continue
         print(
@@ -421,8 +666,45 @@ def print_cv_summary(fold_results: list) -> None:
     else:
         print(f"\n  ✅ F1 std = {f1_std:.3f} — generalisation looks stable")
 
+def print_triage_summary(triage: dict, title: str) -> None:
+    """Print compact triage-zone summary."""
+    if not triage:
+        return
 
-def save_model(model, features: list, threshold: float, output_path: str) -> None:
+    def pct(v):
+        return "n/a" if v is None else f"{v * 100:.1f}%"
+
+    print(f"\n  {title}")
+    print("  " + "-" * 58)
+    print(
+        f"  BLOCK      {triage['block_count']:>7} "
+        f"({pct(triage['block_rate'])})  "
+        f"precision={pct(triage['block_precision'])}  "
+        f"FPR={pct(triage['block_fpr_vs_all_legit'])}"
+    )
+    print(
+        f"  SEND_TO_L3 {triage['send_to_l3_count']:>7} "
+        f"({pct(triage['send_to_l3_rate'])})  "
+        f"phish_share={pct(triage['send_to_l3_phish_share'])}  "
+        f"legit_share={pct(triage['send_to_l3_legit_share'])}"
+    )
+    print(
+        f"  DELIVER    {triage['deliver_count']:>7} "
+        f"({pct(triage['deliver_rate'])})  "
+        f"legit_precision={pct(triage['deliver_legit_precision'])}  "
+        f"phish_leak={pct(triage['deliver_false_negative_rate_vs_all_phish'])}"
+    )
+
+
+def save_model(
+    model,
+    features: list,
+    threshold: float,
+    output_path: str,
+    deliver_threshold: float = 0.20,
+    block_threshold: float = 0.85,
+) -> None:
+
     """Save model and metadata as a pickle bundle."""
     import pickle
     bundle = {
@@ -430,6 +712,9 @@ def save_model(model, features: list, threshold: float, output_path: str) -> Non
         "features": features,
         "threshold": threshold,
         "lgbm_params": LGBM_PARAMS,
+        "deliver_threshold": deliver_threshold,
+        "block_threshold": block_threshold,
+
     }
     with open(output_path, "wb") as f:
         pickle.dump(bundle, f)
@@ -456,7 +741,20 @@ def main():
                         help="CV threshold for flagging unstable features (default: 0.5)")
     parser.add_argument("--report", default="",
                         help="Save LOSO results to JSON file")
+    parser.add_argument(
+        "--feature-set",
+        choices=sorted(FEATURE_SETS),
+        default="all",
+        help="Feature set to train with: all or l1_robust",
+    )
+    parser.add_argument("--deliver-threshold", type=float, default=0.20)
+    parser.add_argument("--block-threshold", type=float, default=0.85)
+
     args = parser.parse_args()
+
+    if not (0 <= args.deliver_threshold < args.block_threshold <= 1):
+        raise ValueError("Require 0 <= deliver_threshold < block_threshold <= 1")
+
 
     print("\n" + "=" * 65)
     print("  L2 LightGBM Training")
@@ -466,41 +764,98 @@ def main():
     print("\n[1] Loading data")
     df = load_data(args.data)
 
-    # Feature selection — use all available FEATURE_NAMES
-    available = [f for f in FEATURE_NAMES if f in df.columns]
-    print(f"\n[2] Using {len(available)}/{len(FEATURE_NAMES)} features")
+    # Feature selection
+    requested_features = FEATURE_SETS[args.feature_set]
+    available = [f for f in requested_features if f in df.columns]
+    missing_features = [f for f in requested_features if f not in df.columns]
 
-    # Primary: stratified 5-fold CV (both classes in every fold)
-    print("\n[3a] Stratified 5-fold CV (primary — measures recall and F1)")
+    print(
+        f"\n[2] Using feature set: {args.feature_set} "
+        f"({len(available)}/{len(requested_features)} features)"
+    )
+
+    if missing_features:
+        print(f"  Missing features: {missing_features}")
+
+
+    # Baseline: stratified CV.
+    # This keeps both classes in every fold, but it can leak source/corpus identity.
+    print("\n[3a] Stratified 5-fold CV (baseline — leakage-prone)")
     stratified_result = run_stratified_cv(
         df, available, threshold=args.threshold, n_splits=5
     )
     print("\n  Stratified CV Summary:")
     print_cv_summary(stratified_result["fold_results"])
 
-    # Supplementary: LOSO-CV (generalisation across corpora)
-    # Only nazario and phishingPot folds are meaningful for recall;
-    # the other 4 measure FPR on legit-only test sets.
-    print("\n[3b] Leave-One-Source-Out CV (supplementary — cross-corpus generalisation)")
-    cv_result = run_loso_cv(df, available, threshold=args.threshold)
+    # Primary: source-pair CV.
+    # Each fold holds out one phishing source and one legitimate source.
+    print("\n[3b] Source-pair CV (primary — cross-source generalisation)")
+    source_pair_result = run_source_pair_cv(
+        df,
+        available,
+        threshold=args.threshold,
+        deliver_threshold=args.deliver_threshold,
+        block_threshold=args.block_threshold,
+    )
 
-    print("\n  LOSO CV Summary (note: only 2 folds have phishing):")
+
+    print("\n  Source-pair CV Summary:")
+    print_cv_summary(source_pair_result["fold_results"])
+    print_triage_summary(
+        source_pair_result.get("triage_aggregate", {}),
+        "Source-pair triage aggregate",
+    )
+
+
+    source_pair_agg = source_pair_result.get("aggregate") or {}
+    if source_pair_agg:
+        auc_txt = (
+            f"{source_pair_agg['auc']:.3f}"
+            if source_pair_agg.get("auc") is not None
+            else "n/a"
+        )
+        print(
+            "\n  Source-pair aggregate: "
+            f"AUC={auc_txt}  "
+            f"Prec={source_pair_agg['precision']:.3f}  "
+            f"Rec={source_pair_agg['recall']:.3f}  "
+            f"F1={source_pair_agg['f1']:.3f}  "
+            f"FPR={source_pair_agg['fpr']:.4f}"
+        )
+
+    # Diagnostic: LOSO.
+    # Single-class held-out sources are allowed here:
+    # legitimate-only folds measure FPR, phishing-only folds measure recall.
+    print("\n[3c] Leave-One-Source-Out CV (diagnostic source holdout)")
+    cv_result = run_loso_cv(
+        df,
+        available,
+        threshold=args.threshold,
+        deliver_threshold=args.deliver_threshold,
+        block_threshold=args.block_threshold,
+    )
+
+
+    print("\n  LOSO CV Summary:")
     print_cv_summary(cv_result["fold_results"])
+    print_triage_summary(
+        cv_result.get("triage_aggregate", {}),
+        "LOSO triage aggregate",
+    )
 
-    # Use stratified CV importances for stability analysis
-    # (more folds → better importance estimates)
-    combined_importances = {}
-    for feat in available:
-        strat_imps = stratified_result["feature_importances"].get(feat, [])
-        loso_imps  = cv_result["feature_importances"].get(feat, [])
-        combined_importances[feat] = strat_imps + loso_imps
-    cv_result["feature_importances"] = combined_importances
+    # Feature stability should be based on source-aware folds.
+    # Do not mix in stratified importances, because stratified folds are leakage-prone.
+    stability_importances = source_pair_result["feature_importances"]
+    if not stability_importances:
+        stability_importances = cv_result["feature_importances"]
+
 
     # Feature stability analysis
     stable, unstable, stability_df = analyse_feature_stability(
-        cv_result["feature_importances"],
+        stability_importances,
         instability_threshold=args.instability_threshold,
     )
+
 
     print(f"\n[4] Feature stability ({len(stable)} stable, {len(unstable)} unstable)")
     if unstable:
@@ -529,17 +884,24 @@ def main():
     # Train final model on all data
     print(f"\n[{'6' if args.drop_unstable else '5'}] Training final model on full dataset")
     final_model = train_final_model(df, final_features, threshold=args.threshold)
-    save_model(final_model, final_features, args.threshold, args.output)
+    save_model(final_model, final_features, args.threshold, args.output, deliver_threshold=args.deliver_threshold, block_threshold=args.block_threshold,)
 
     # Save report
     if args.report:
         report = {
+            "feature_set": args.feature_set,
             "stratified_cv_fold_results": stratified_result["fold_results"],
+            "source_pair_cv_fold_results": source_pair_result["fold_results"],
+            "source_pair_cv_aggregate": source_pair_result.get("aggregate", {}),
+            "source_pair_triage_aggregate": source_pair_result.get("triage_aggregate", {}),
             "loso_cv_fold_results": cv_result["fold_results"],
+            "loso_triage_aggregate": cv_result.get("triage_aggregate", {}),
             "stable_features": stable,
             "unstable_features": unstable,
             "final_features": final_features,
             "threshold": args.threshold,
+            "deliver_threshold": args.deliver_threshold,
+            "block_threshold": args.block_threshold,
             "lgbm_params": LGBM_PARAMS,
             "class_imbalance": {
                 "n_phishing": int(df["_label"].sum()),

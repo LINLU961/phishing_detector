@@ -103,7 +103,7 @@ class PhishingDetector:
         self._l2 = None
         if l2_model_path and os.path.exists(l2_model_path):
             try:
-                from predictor import L2Predictor
+                from l2_predictor import L2Predictor
                 self._l2 = L2Predictor(l2_model_path)
                 print(f"L2 loaded: {l2_model_path}")
             except Exception as e:
@@ -167,10 +167,11 @@ class PhishingDetector:
                 l1_verdict="DELIVER",
             )
 
-        # ==============================================================
+          # ==============================================================
         # Layer 2 (SEND_TO_L2 from L1)
         # ==============================================================
         l2_context = l1_result.l2_context
+        l2_result = None
 
         if self._l2 is not None:
             try:
@@ -178,34 +179,40 @@ class PhishingDetector:
                     eml_path=eml_path,
                     l1_context=l2_context,
                 )
+
                 if l2_result.decision == "BLOCK":
                     return PipelineResult(
                         decision="BLOCK",
                         layer=2,
-                        reason=f"l2_probability={l2_result.probability:.3f}",
+                        reason=f"l2_block_probability={l2_result.probability:.3f}",
                         l1_score=l1_result.score,
                         l1_verdict="SEND_TO_L2",
                         l2_probability=l2_result.probability,
                         l2_top_features=l2_result.top_features,
                     )
-                # L2 says DELIVER — for high-confidence low probability,
-                # deliver. For borderline cases, optionally route to L3.
-                if l2_result.probability < 0.2 or not self._l3_enabled:
+
+                if l2_result.decision == "DELIVER":
                     return PipelineResult(
                         decision="DELIVER",
                         layer=2,
-                        reason=f"l2_probability={l2_result.probability:.3f}",
+                        reason=f"l2_deliver_probability={l2_result.probability:.3f}",
                         l1_score=l1_result.score,
                         l1_verdict="SEND_TO_L2",
                         l2_probability=l2_result.probability,
+                        l2_top_features=l2_result.top_features,
                     )
-                # Borderline L2 (0.2-threshold) → L3
-            except Exception as e:
-                # L2 failure → fall through to L3
+
+                # l2_result.decision == "SEND_TO_L3"
+                # Borderline probability or L2 extraction issue:
+                # fall through to Layer 3.
+
+            except Exception:
+                # L2 failure -> fall through to L3
                 pass
 
+
         # ==============================================================
-        # Layer 3 (zero-signal emails, L2 unavailable, or borderline L2)
+        #  Layer 3 (L2 SEND_TO_L3, L2 unavailable, or L2 failure)
         # ==============================================================
         if self._l3 is not None:
             try:

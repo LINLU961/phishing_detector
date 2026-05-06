@@ -419,7 +419,8 @@ class BrandDatabase:
         'microsoft': {
             'legitimate_domains': [
                 'microsoft.com', 'outlook.com', 'live.com', 'hotmail.com',
-                'office.com', 'office365.com', 'microsoftonline.com'
+                'office.com', 'office365.com', 'powerapps.com', 'powerbi.com', 
+                'microsoftonline.com'
             ],
             'keywords': [
                 'microsoft', 'windows', 'outlook', 'office365', 'xbox',

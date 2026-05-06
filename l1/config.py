@@ -31,6 +31,13 @@ BLOCK_THRESHOLD: int = 80    # score > this → Block
 DELIVER_THRESHOLD: int = 10  # score < this → Deliver  [v2.2: lowered from 12 to capture infra:10-11 phishing]
 # Between DELIVER_THRESHOLD and BLOCK_THRESHOLD → Send to L2
 
+# Tier B delivery policy:
+# True  -> only score == 0 can be delivered from Tier B, and only with basic
+#          positive infrastructure evidence. Scores 1-9 go to L2.
+# False -> old behavior: low nonzero scores may be delivered if Received exists.
+STRICT_TIER_B_DELIVER_ZERO_ONLY: bool = True
+
+
 
 # =============================================================================
 # TIER A — FEATURE FLAGS
@@ -93,25 +100,18 @@ TYPOSQUAT_LEV_MIN_KEYWORD_LEN: int = 6  # Levenshtein min [v2: raised from 4 to 
 # Keywords that define a "sensitive service" context in email subject/body
 SENSITIVE_SERVICE_KEYWORDS: list[str] = [
     "quarantine", "payroll", "password", "invoice", "fax", "faxes",
-    "legal", "summons", "subpoena", "alert", "security alert",
+    "legal notice", "legal action", "legal summons", "court notice",
+    "summons", "subpoena", "security alert",
     "account suspended", "verify your account", "confirm your identity",
     "unusual activity", "unauthorized access", "reset password",
 ]
+
 
 # ESP types that are anomalous for sensitive services
 # (marketing ESPs should not deliver payroll/quarantine/legal emails)
 SENSITIVE_ESP_TYPES: set[str] = {"marketing_esp"}
 
 
-# =============================================================================
-# TIER A — B10 SAFE BASE-DOMAIN ALLOWLIST [v2]
-# =============================================================================
-
-# B10 (CTA subdomain brand) will NOT fire when the base domain is in this set.
-# These are known legitimate domains whose subdomains legitimately carry brand
-# keywords (e.g. itunes.apple.com, outlook.office365.com, finance.yahoo.com).
-# B10_SAFE_BASE_DOMAINS moved to data/safe_domains.py [v2]
-# Import with: from safe_domains import B10_SAFE_BASE_DOMAINS
 # =============================================================================
 # TIER B — BUCKET WEIGHTS (max points per bucket)
 # =============================================================================
@@ -160,6 +160,7 @@ INFRA_B8_NEAR_WHITE_MAX: int = 15      # Cap (single signal, no accumulation)
 # Auth on non-brand domain
 INFRA_AUTH_FAIL_NON_BRAND: int = 8
 INFRA_AUTH_SOFTFAIL_NON_BRAND: int = 10  # [v2.3: raised from 4 to push infra:4 phishing above DELIVER_THRESHOLD=10]
+INFRA_AUTH_NONE_NON_BRAND: int = 6
 
 # CTA domain mismatch (no sensitive service, not a known ESP/CDN)
 INFRA_CTA_DOMAIN_MISMATCH: int = 10  # [v2.4: raised from 8 → 10 to push CTA-mismatch-only emails above DELIVER_THRESHOLD]

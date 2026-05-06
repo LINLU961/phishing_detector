@@ -369,6 +369,11 @@ class EmailContext:
 
                 # Pass soup directly to CTA parser — avoids a 4th BS4 instantiation
                 self._parse_cta_links_with_soup(_soup)
+
+                # Full HTML scan should collect hrefs even beyond 20KB, while the expensive text/image parsing can stay capped
+                if len(self.body_html) > _HTML_CAP:
+                    self._extract_cta_links_full_html()
+
                 return  # skip the normal _parse_cta_links call below
             except Exception as e:
                 self.parse_warnings.append(f"HTML parse error: {e}")
@@ -556,6 +561,59 @@ class EmailContext:
                     return
             except Exception:
                 pass
+
+    def _extract_cta_links_full_html(self) -> None:
+        """Cheap full-HTML href extraction for links beyond the BeautifulSoup cap."""
+        from html.parser import HTMLParser
+
+        class HrefParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.hrefs = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag.lower() != "a":
+                    return
+                attr_map = dict(attrs)
+                href = attr_map.get("href", "")
+                if href:
+                    self.hrefs.append(href)
+
+        try:
+            parser = HrefParser()
+            parser.feed(self.body_html)
+
+            seen = {link.url for link in self.cta_links}
+
+            for href in parser.hrefs:
+                href = "".join(href.split())
+                if not href or href in seen:
+                    continue
+                if href.startswith("mailto:"):
+                    continue
+                if not href.startswith(("http://", "https://")):
+                    continue
+
+                domain = self._extract_domain(href)
+                if not domain:
+                    continue
+
+                seen.add(href)
+                self.cta_links.append(CTALink(
+                    url=href,
+                    domain=domain,
+                    link_text="",
+                    is_visible=True,
+                    visibility_type="full-html-href",
+                    is_ip_based=self._is_ip_url(href),
+                    link_text_obfuscated=False,
+                ))
+
+            self._check_public_ip_cta()
+
+        except Exception as e:
+            self.parse_warnings.append(f"Full HTML CTA parse error: {e}")
+
 
     def _extract_plain_text_links(self) -> None:
         url_pattern = re.compile(r"https?://[^\s<>\"{}|\\^`\[\]]+", re.IGNORECASE)

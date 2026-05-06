@@ -33,7 +33,6 @@ import _paths  # noqa: F401 — sets up sys.path for shared data/ imports
 import re
 from typing import List, Optional, Tuple
 
-from safe_domains import get_b6_b7_safe_domains as _get_safe_domains
 from config import (
     JARO_WINKLER_LOOKALIKE_THRESHOLD,
     LEVENSHTEIN_TYPO_MAX_DISTANCE,
@@ -83,8 +82,10 @@ def check_all_block_rules(ctx: EmailContext) -> Tuple[bool, str, List[str]]:
         _check_cta_subdomain_brand,           # B10
         _check_esp_sensitive_service_mismatch, # B11
         _check_dn_brand_domain_auth_mismatch,   # B6b
+        _check_brand_sensitive_cta_mismatch,  # B14
         _check_claimed_entity_brand_mismatch,  # B12
         _check_modern_no_received_headers,      # B13
+
     ]
 
     for check_fn in checks:
@@ -261,14 +262,6 @@ def _check_auth_fail_on_brand(ctx: EmailContext) -> Tuple[bool, str]:
     # 'suspicious' (one pass, one fail): require one additional signal
     if auth_class == "suspicious":
         from_base = extract_base_domain(ctx.from_domain)
-        from safe_domains import get_b6_b7_safe_domains
-        safe = get_b6_b7_safe_domains()
-
-        # If FROM domain itself is a known-safe cloud platform, this is
-        # institutional use (university sending via Google/Dropbox/Zoom).
-        # Suspicious auth on cloud platforms = gateway re-signing, not forgery.
-        if ctx.from_domain in safe or from_base in safe:
-            return False, ""
 
         # Additional signal 1: CTA domain mismatches FROM domain AND
         # is not a known-safe platform (Dropbox, Google Drive, OneDrive
@@ -282,8 +275,9 @@ def _check_auth_fail_on_brand(ctx: EmailContext) -> Tuple[bool, str]:
                 cta_base = extract_base_domain(link.domain)
                 if not cta_base or cta_base == from_base:
                     continue
-                if cta_base in safe:
+                if _is_known_esp_or_cdn(cta_base):
                     continue
+
                 # CTA brand check: if CTA domain belongs to the same brand as FROM domain,
                 # it is expected (e.g. Microsoft email linking to microsoft.com/zoom.us)
                 # Use is_exact_brand_domain() which is already available and correct.
@@ -308,38 +302,26 @@ def _check_auth_fail_on_brand(ctx: EmailContext) -> Tuple[bool, str]:
 def _check_cta_text_obfuscated(ctx: EmailContext) -> Tuple[bool, str]:
     """
     Any visible CTA link has zero-width or soft-hyphen characters in
-    its visible link text (cta_text_obfuscated feature).
-    Directly targets user perception — always block.
-
-    [v2.3] Guards added:
-      - Pre-modern emails: skip (zero-width chars did not exist as an attack
-        vector in 2001-2003; any match is a parsing artifact)
-      - Link text must be non-trivial (>3 visible chars after stripping
-        zero-width chars) — prevents false fires on empty/icon-only links
-      - Link domain must not be in the safe-domain list (newsletter
-        footers from known-safe senders occasionally have encoded text)
+    its visible link text. In research mode, do not suppress this with
+    safe-domain exceptions.
     """
     if ctx.is_pre_modern_auth:
         return False, ""
 
-    from safe_domains import get_b6_b7_safe_domains
-    from utils.domain_utils import extract_base_domain
     from utils.encoding_utils import remove_zero_width
-
-    safe = get_b6_b7_safe_domains()
 
     for link in ctx.cta_links:
         if not link.is_visible or not link.link_text_obfuscated:
             continue
-        # Require meaningful visible text after stripping zero-width chars
+
         clean_text = remove_zero_width(link.link_text)
         if len(clean_text.strip()) < 4:
             continue
-        # Skip links to known-safe domains
-        if extract_base_domain(link.domain) in safe:
-            continue
+
         return True, f"B7:cta_text_obfuscated:{link.domain}"
+
     return False, ""
+
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +443,8 @@ def _check_cta_subdomain_brand(ctx: EmailContext) -> Tuple[bool, str]:
         # + safe_domains._INFRA_SAFE_DOMAINS — no duplication with brand DB.
         # The attack pattern is brand.unknown-evil.com, NOT brand.known-legit.com.
         from utils.domain_utils import extract_base_domain as _ebd
-        if _ebd(link.domain) in _get_safe_domains():
+        cta_base = _ebd(link.domain)
+        if _is_known_esp_or_cdn(cta_base):
             continue
 
         is_suspicious, brand, match_type = is_brand_in_subdomain(
@@ -592,14 +575,6 @@ def _check_dn_brand_domain_auth_mismatch(ctx: EmailContext) -> Tuple[bool, str]:
         if BrandDatabase.is_legitimate_domain_for_brand(brand, ctx.from_domain):
             continue
 
-        # Also check: is the FROM domain in the safe-domain list?
-        # powerapps.com, powerbi.com, microsoftonline.com etc. are Microsoft
-        # product domains not in brand_database.legitimate_domains but clearly
-        # belong to the brand ecosystem → skip
-        from safe_domains import get_b6_b7_safe_domains as _get_safe
-        if ctx.from_domain in _get_safe():
-            continue
-
         # FROM domain does NOT belong to the claimed brand
         # Only hard-block when auth explicitly fails or is absent
         if auth_class in ("fail", "suspicious", "cousin_domain", "none"):
@@ -710,6 +685,46 @@ def _check_modern_no_received_headers(ctx: EmailContext) -> Tuple[bool, str]:
             True,
             f"B13:modern_no_received_headers+brand:{brand}",
         )
+
+    return False, ""
+
+# ----------------------------------------------------------------------------------
+# B14 — brand impersonation+sensitive account/security context+external CTA mismatch
+# -----------------------------------------------------------------------------------
+
+def _check_brand_sensitive_cta_mismatch(ctx: EmailContext) -> Tuple[bool, str]:
+    brands = ctx.brands_in_display_name or ctx.brands_in_subject
+    if not brands:
+        return False, ""
+
+    sensitive_kw = _find_sensitive_keyword(ctx)
+    if not sensitive_kw:
+        return False, ""
+
+    from brand_database import BrandDatabase
+
+    from_base = extract_base_domain(ctx.from_domain)
+
+    for brand in brands:
+        if BrandDatabase.is_legitimate_domain_for_brand(brand, ctx.from_domain):
+            continue
+
+        for link in ctx.cta_links:
+            if not link.is_visible:
+                continue
+
+            cta_base = extract_base_domain(link.domain)
+            if not cta_base or cta_base == from_base:
+                continue
+
+            if _is_known_esp_or_cdn(cta_base):
+                continue
+
+            return (
+                True,
+                f"B14:brand_sensitive_cta_mismatch:"
+                f"brand={brand},kw={sensitive_kw},from={ctx.from_domain},cta={link.domain}",
+            )
 
     return False, ""
 

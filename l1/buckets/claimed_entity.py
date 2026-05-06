@@ -75,26 +75,58 @@ def score_claimed_entity(
 
 def _extract_claimed_entities(ctx: EmailContext) -> list[str]:
     """
-    Extract strings that precede trigger words (Support, Admin, etc.)
-    from the email body and footer.
+    Extract likely claimed sender/entity names before Support/Admin/etc.
+    Requires proper noun style and sentence/line boundary to avoid newsletter fragments.
     """
     trigger_words = r"\b(?:Support|Admin|Notification|Team|Security|Service|Help)\b"
+
     pattern = re.compile(
-        r"([A-Z][A-Za-z0-9\s&.]{1,40}?)\s+" + trigger_words,
-        re.IGNORECASE,
+        r"(?:^|(?<=[.!?\n]))\s*([A-Z][A-Za-z0-9\s&.]{1,38}?)\s+" + trigger_words,
+        re.MULTILINE,
     )
-    entities: list[str] = []
+
+    stop_words = frozenset([
+        "the", "your", "our", "this", "that", "their", "any", "all",
+        "in", "on", "at", "for", "to", "of", "by", "and", "or", "if",
+        "you", "we", "it", "he", "she", "they", "a", "an",
+    ])
+
+    generic_starters = frozenset([
+        "discover", "learn", "find", "get", "see", "view", "check",
+        "click", "read", "visit", "go", "join", "start", "try", "use",
+        "stay", "sign", "log", "reset", "verify", "confirm", "update",
+        "including", "was", "community", "rail", "uplift",
+    ])
+
+    def is_valid(text: str) -> bool:
+        words = text.strip().split()
+        if not words or len(text.strip()) < 3:
+            return False
+        if not words[0][0].isupper():
+            return False
+        if words[0].lower() in stop_words:
+            return False
+        if words[0].lower() in generic_starters:
+            return False
+        if text.strip() == text.strip().lower():
+            return False
+        if len(words[0]) < 2:
+            return False
+        return True
+
+    entities = []
+
     for m in pattern.finditer(ctx.body_text):
         candidate = m.group(1).strip()
-        if len(candidate) >= 3:
+        if is_valid(candidate) and candidate not in entities:
             entities.append(candidate)
 
-    # Footer
     lines = ctx.body_text.splitlines()
     footer_text = "\n".join(lines[-CLAIMED_ENTITY_FOOTER_LINES:])
+
     for m in pattern.finditer(footer_text):
         candidate = m.group(1).strip()
-        if candidate not in entities and len(candidate) >= 3:
+        if is_valid(candidate) and candidate not in entities:
             entities.append(candidate)
 
     return entities

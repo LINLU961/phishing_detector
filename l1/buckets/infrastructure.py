@@ -26,6 +26,7 @@ from config import (
     BUCKET_MAX_INFRASTRUCTURE,
     INFRA_AUTH_FAIL_NON_BRAND,
     INFRA_AUTH_SOFTFAIL_NON_BRAND,
+    INFRA_AUTH_NONE_NON_BRAND,
     INFRA_B8_NEAR_WHITE_MAX,
     INFRA_B8_NEAR_WHITE_POINTS,
     INFRA_CTA_DOMAIN_MISMATCH,
@@ -77,10 +78,16 @@ def score_infrastructure(ctx: EmailContext) -> tuple[int, dict]:
             pts = INFRA_AUTH_FAIL_NON_BRAND
             total += pts
             detail["auth_fail_non_brand"] = pts
-        elif auth_class in ("none", "softfail"):
+        elif auth_class == "softfail":
             pts = INFRA_AUTH_SOFTFAIL_NON_BRAND
             total += pts
             detail["auth_softfail_non_brand"] = pts
+
+        elif auth_class == "none":
+            pts = INFRA_AUTH_NONE_NON_BRAND
+            total += pts
+            detail["auth_none_non_brand"] = pts
+
         # auth pass on non-brand domain → 0 pts (per design)
 
     # ------------------------------------------------------------------

@@ -299,28 +299,16 @@ def is_brand_in_subdomain(
     min_keyword_len: int = 0,   # kept for API compatibility, no longer used
 ) -> Tuple[bool, Optional[str], str]:
     """
-    Check if a CTA URL's subdomain contains an exact high-value brand primary
-    name, while the base domain is unknown (not a legitimate brand domain).
+    Check if a CTA URL's subdomain contains a high-value brand primary name
+    as a standalone token while the base domain is unrelated.
 
-    Attack pattern detected:
-        paypal.evil-verify.com      → subdomain "paypal" = PayPal brand name
-        apple-security.phish.net    → subdomain contains "apple" brand name
-        microsoft-login.badsite.ru  → subdomain contains "microsoft"
+    Detected:
+        paypal.evil-verify.com      -> exact_subdomain
+        apple-security.phish.net    -> exact_subdomain
+        paypаl.attacker.com         -> homograph_subdomain
 
-    REDESIGN rationale (v2.4):
-    The original implementation used keyword fuzzy-matching (Jaro-Winkler on
-    brand keywords) which caused systematic false positives:
-        mail.yahoo.ie    → JW("mail", "gmail") = 0.93 → falsely matched Google
-        finance.yahoo.com → matched "binance"
-        link.coursera.org → matched "linkedin"
-
-    The correct signal is: the brand's PRIMARY NAME (not keywords) appears
-    as an exact word in the subdomain, AND the base domain is not itself a
-    legitimate domain for that brand (itunes.apple.com is fine).
-
-    Returns:
-        (is_suspicious, brand_name, match_type)
-        match_type: 'exact_subdomain' | 'homograph_subdomain' | ''
+    Not detected:
+        applecore.lockergnome.com   -> "apple" is only a substring
     """
     subdomain = extract_subdomain(domain)
     if not subdomain:
@@ -332,39 +320,50 @@ def is_brand_in_subdomain(
     HD = _get_homograph()
     subdomain_normalized = HD.normalize_text(subdomain_lower).lower()
 
+    def _tokens(text: str) -> set:
+        return {
+            tok for tok in re.split(r"[^a-z0-9]+", text.lower())
+            if tok
+        }
+
+    original_tokens = _tokens(subdomain_lower)
+    normalized_tokens = _tokens(subdomain_normalized)
+
     db = _get_brand_db()
     for brand_name, data in db.BRANDS.items():
         if not data.get("is_major_brand"):
             continue
 
-        # Gate: if the base domain IS a legitimate domain for this brand,
-        # the subdomain is the brand's own infrastructure — not an attack.
-        # e.g. itunes.apple.com → base=apple.com → legit → skip
-        legit_bases = {extract_base_domain(d) for d in data.get("legitimate_domains", [])}
+        legit_bases = {
+            extract_base_domain(d)
+            for d in data.get("legitimate_domains", [])
+        }
         if base in legit_bases:
             continue
 
-        # Check only the BRAND PRIMARY NAME (first keyword, which is always
-        # the canonical brand name) — not the full keyword list.
-        # This prevents short/generic keywords ("link", "mail", "pay") from
-        # matching common subdomain words.
         primary_name = data.get("keywords", [None])[0]
         if not primary_name or len(primary_name) < 4:
             continue
+
         pn_lower = primary_name.lower()
         pn_normalized = HD.normalize_text(pn_lower).lower()
 
-        # 1. Exact word boundary match
-        if re.search(r"\b" + re.escape(pn_lower) + r"\b", subdomain_lower):
+        # Exact brand token in subdomain:
+        # apple-login.example.com -> suspicious
+        # applecore.example.com   -> not suspicious
+        if pn_lower in original_tokens:
             return True, brand_name, "exact_subdomain"
 
-        # 2. Homograph version of primary name in subdomain
-        # (non-ASCII chars that normalize to the brand name)
-        if (pn_normalized in subdomain_normalized
-                and pn_normalized != subdomain_normalized
-                and pn_lower != subdomain_lower):
+        # Homograph brand token.
+        # Only fire if normalization actually changed the subdomain.
+        if (
+            subdomain_normalized != subdomain_lower
+            and pn_normalized in normalized_tokens
+            and pn_lower not in original_tokens
+        ):
             return True, brand_name, "homograph_subdomain"
 
     return False, None, ""
+
 
 

@@ -270,6 +270,7 @@ def run_batch(
             "all_fired_reasons": result.all_fired_reasons,
             "bucket_scores": result.bucket_scores,
             "parse_warnings": result.parse_warnings,
+            "l2_context": result.l2_context,
         })
 
         # Progress indicator every 50 emails
